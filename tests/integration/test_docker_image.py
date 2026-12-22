@@ -496,6 +496,12 @@ def test_streamable_http_reachable_with_host_option(start_server: StartServer) -
     tools_request = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     resp = http_request(port, "/mcp", f"localhost:{port}", method="POST", body=tools_request, headers=STREAMABLE_HTTP_HEADERS)
     assert resp.status == 200 and "execute_sql" in resp.body, resp
+    assert "outputSchema" not in resp.body
+
+    call = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "execute_sql", "arguments": {"sql": "SELECT 42 AS n"}}})
+    resp = http_request(port, "/mcp", f"localhost:{port}", method="POST", body=call, headers=STREAMABLE_HTTP_HEADERS)
+    assert resp.status == 200 and resp.body.count("'n': 42") == 1, resp
+    assert "structuredContent" not in resp.body
 
     resp = http_request(port, "/mcp", "mcp.example.com", method="POST", body=INITIALIZE_REQUEST, headers=STREAMABLE_HTTP_HEADERS)
     assert (resp.status, resp.body) == (421, "Invalid Host header"), resp

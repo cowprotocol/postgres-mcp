@@ -75,15 +75,21 @@ def parse_allowed_hosts(value: str) -> list[str]:
     return patterns
 
 
-def host_check_settings(extra_hosts: Iterable[str] = ()) -> TransportSecuritySettings:
-    """Build the Host header allowlist: the localhost defaults plus extra_hosts.
+def parse_allowed_origin(value: str) -> str:
+    """Accept a single HTTPS origin without credentials, paths, or wildcards."""
+    origin = value.lower()
+    match = re.fullmatch(rf"https://{_NAME.pattern}(?::({_PORT.pattern}))?", origin)
+    if not match or (match[1] and not 1 <= int(match[1]) <= 65535):
+        raise argparse.ArgumentTypeError("expected an exact HTTPS origin such as https://client.example.com")
+    return origin
 
-    Allowed Origins are always the localhost defaults.
-    """
+
+def host_check_settings(extra_hosts: Iterable[str] = (), extra_origins: Iterable[str] = ()) -> TransportSecuritySettings:
+    """Extend the two loopback allowlists independently."""
     hosts: list[str] = list(DEFAULT_ALLOWED_HOSTS)
     hosts.extend(h for h in extra_hosts if h not in hosts)
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,  # SDK field that turns the Host and Origin checks on
         allowed_hosts=hosts,
-        allowed_origins=list(DEFAULT_ALLOWED_ORIGINS),
+        allowed_origins=[*DEFAULT_ALLOWED_ORIGINS, *extra_origins],
     )

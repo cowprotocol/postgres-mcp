@@ -36,10 +36,17 @@ async def test_restricted_result_limits(test_postgres_connection_string, monkeyp
         with pytest.raises(ToolError, match="1 MiB"):
             await server.execute_sql("SELECT repeat('x', 1024) AS s FROM generate_series(1, 2000)")
 
+        assert await query("SELECT '[1,2]'::json AS j, '[3]'::jsonb AS b") == "[{'j': [1, 2], 'b': [3]}]"
+        for aggregate in ("json_agg", "jsonb_agg"):
+            with pytest.raises(ToolError, match="JSON value exceeds 1 MiB"):
+                await server.execute_sql(f"SELECT {aggregate}(repeat('x', 1024)) FROM generate_series(1, 1024)")
+
         assert await query("SELECT 42 AS n") == "[{'n': 42}]"
         assert await db.pool_connect() is pool
 
         monkeypatch.setattr(server, "current_access_mode", server.AccessMode.UNRESTRICTED)
+        # Reusing the pool in unrestricted mode must not retain the cursor-specific JSON guard.
+        assert len(await query("SELECT to_json(repeat('x', 1048576)) AS s")) > 1024 * 1024
         result = await query("SELECT generate_series(1, 5001) AS n")
         assert result.count("'n':") == 5001
     finally:

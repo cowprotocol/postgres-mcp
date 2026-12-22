@@ -16,6 +16,7 @@ from starlette.requests import Request
 from postgres_mcp.allowed_hosts import DEFAULT_ALLOWED_HOSTS
 from postgres_mcp.allowed_hosts import DEFAULT_ALLOWED_ORIGINS
 from postgres_mcp.allowed_hosts import parse_allowed_hosts
+from postgres_mcp.allowed_hosts import parse_allowed_origin
 
 NETWORK_TRANSPORTS = ["sse", "streamable-http"]
 
@@ -225,3 +226,25 @@ async def test_exposure_warning_still_fires_with_allowed_hosts(caplog):
     caplog.set_level(logging.WARNING)
     await installed_settings("sse", "--sse-host=0.0.0.0", "--allowed-hosts=mcp.example.com")
     assert len([r for r in caplog.records if "no authentication" in r.getMessage()]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", NETWORK_TRANSPORTS)
+async def test_exact_origin_does_not_relax_host_checks(transport):
+    settings = await installed_settings(
+        transport, "--allowed-hosts=backend", "--allowed-origin=https://client.example.com", "--allowed-origin=https://other.example.com:8443"
+    )
+    for origin in (None, "http://localhost:3000", "https://client.example.com", "https://other.example.com:8443"):
+        assert await status(settings, "backend:80", origin=origin, post=True) == 200
+    for origin in ("https://client.example.com.evil.test", "http://client.example.com", "https://client.example.com:8443", "null"):
+        assert await status(settings, "backend:80", origin=origin, post=True) == 403
+    assert await status(settings, "unlisted.example.com", origin="https://client.example.com", post=True) == 421
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["*", "null", "http://client", "https://*.example.com", "https://client:*", "https://user@client", "https://client/path", "https://client:65536"],
+)
+def test_reject_invalid_origins(origin):
+    with pytest.raises(argparse.ArgumentTypeError):
+        parse_allowed_origin(origin)

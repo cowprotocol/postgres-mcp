@@ -1,5 +1,6 @@
 """SQL driver adapter for PostgreSQL connections."""
 
+import json
 import logging
 import re
 from contextlib import aclosing
@@ -13,6 +14,7 @@ from urllib.parse import urlunparse
 
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg.types.json import set_json_loads
 from psycopg_pool import AsyncConnectionPool
 from typing_extensions import LiteralString
 
@@ -242,6 +244,14 @@ class ResultLimitExceededError(ValueError):
     """The SQL result is too large for an MCP response."""
 
 
+def _load_bounded_json(data: str | bytes) -> Any:
+    # A single JSON aggregate can be the entire result. Check the raw value
+    # before expanding it into a Python object tree and formatting it again.
+    if len(data) > MAX_RESULT_BYTES or (isinstance(data, str) and len(data.encode("utf-8")) > MAX_RESULT_BYTES):
+        raise ResultLimitExceededError("JSON value exceeds 1 MiB. Limit the rows or fields included in the aggregate.")
+    return json.loads(data)
+
+
 class SqlDriver:
     """Adapter class that wraps a PostgreSQL connection with the interface expected by DTA."""
 
@@ -364,6 +374,9 @@ class SqlDriver:
             async with connection.cursor(row_factory=dict_row) as cursor:
                 # Start read-only transaction
                 if force_readonly:
+                    if self.limit_results:
+                        # Keep the guard local to this cursor, including when the connection is pooled.
+                        set_json_loads(_load_bounded_json, context=cursor)
                     await cursor.execute("BEGIN TRANSACTION READ ONLY")
                     transaction_started = True
                     if self.limit_results:

@@ -1,7 +1,9 @@
 > **CoW Protocol fork** of [crystaldba/postgres-mcp](https://github.com/crystaldba/postgres-mcp).
 > This build uses stateless Streamable HTTP. Restricted `execute_sql` streams a single statement
 > and returns an error if the result exceeds 5,000 rows or 1 MiB of formatted UTF-8 text.
-> Use a narrower projection, aggregation or pagination for larger results.
+> JSON and JSONB values over 1 MiB are rejected before Python parses them. The database
+> driver still receives the raw value. Paginate or select fewer fields for larger results.
+> Tools return MCP content blocks only, without a duplicate structured result.
 > The [container](https://github.com/cowprotocol/postgres-mcp/pkgs/container/postgres-mcp)
 > is published for Linux AMD64 and ARM64 as `ghcr.io/cowprotocol/postgres-mcp:sha-<full-commit>`.
 > The installation examples below refer to upstream releases.
@@ -342,7 +344,7 @@ To accept other names, add them with `--allowed-hosts`, as a comma-separated lis
 - At startup the server logs the full list, e.g. `Accepting Host headers: 127.0.0.1:*, localhost:*, [::1]:*, mcp.example.com, mcp.example.com:*`.
 - `--allowed-hosts` only applies to the SSE and Streamable HTTP transports; with stdio it is ignored with a warning.
 - There is no environment variable for this setting and no option to turn the check off.
-- Allowed `Origin` headers do not change: a request that carries an `Origin` header must come from `http://localhost:<port>`, `http://127.0.0.1:<port>` or `http://[::1]:<port>`, or it gets HTTP 403. Non-browser MCP clients normally send no `Origin` header.
+- By default only loopback `Origin` headers are allowed. On this fork, add a trusted browser origin with `--allowed-origin=https://client.example.com`. Repeat for each exact HTTPS origin, including a nonstandard port if needed. Unlisted origins get HTTP 403. Clients that omit the header continue to work. This is independent of `--allowed-hosts`.
 
 For example, in Docker Compose, where another container connects to the server as `http://postgres-mcp-server:8000/sse`:
 

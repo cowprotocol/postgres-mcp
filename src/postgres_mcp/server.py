@@ -22,6 +22,7 @@ from postgres_mcp.index.dta_calc import DatabaseTuningAdvisor
 
 from .allowed_hosts import host_check_settings
 from .allowed_hosts import parse_allowed_hosts
+from .allowed_hosts import parse_allowed_origin
 from .artifacts import ErrorResult
 from .artifacts import ExplainPlanArtifact
 from .database_health import DatabaseHealthTool
@@ -45,6 +46,8 @@ mcp = FastMCP("postgres-mcp", stateless_http=True)
 PG_STAT_STATEMENTS = "pg_stat_statements"
 HYPOPG_EXTENSION = "hypopg"
 
+# These tools already return MCP content blocks. Disable automatic structured output on each
+# registration to avoid sending the same blocks twice and advertising redundant output schemas.
 ResponseType = List[types.TextContent | types.ImageContent | types.EmbeddedResource]
 
 logger = logging.getLogger(__name__)
@@ -86,6 +89,7 @@ def format_error_response(error: str) -> ResponseType:
 
 
 @mcp.tool(
+    structured_output=False,
     description="List all schemas in the database",
     annotations=ToolAnnotations(
         title="List Schemas",
@@ -118,6 +122,7 @@ async def list_schemas() -> ResponseType:
 
 
 @mcp.tool(
+    structured_output=False,
     description="List objects in a schema",
     annotations=ToolAnnotations(
         title="List Objects",
@@ -192,6 +197,7 @@ async def list_objects(
 
 
 @mcp.tool(
+    structured_output=False,
     description="Show detailed information about a database object",
     annotations=ToolAnnotations(
         title="Get Object Details",
@@ -331,6 +337,7 @@ async def get_object_details(
 
 
 @mcp.tool(
+    structured_output=False,
     description="Explains the execution plan for a SQL query, showing how the database will execute it and provides detailed cost estimates.",
     annotations=ToolAnnotations(
         title="Explain Query",
@@ -434,6 +441,7 @@ async def execute_sql(
 
 
 @mcp.tool(
+    structured_output=False,
     description="Analyze frequently executed queries in the database and recommend optimal indexes",
     annotations=ToolAnnotations(
         title="Analyze Workload Indexes",
@@ -461,6 +469,7 @@ async def analyze_workload_indexes(
 
 
 @mcp.tool(
+    structured_output=False,
     description="Analyze a list of (up to 10) SQL queries and recommend optimal indexes",
     annotations=ToolAnnotations(
         title="Analyze Query Indexes",
@@ -494,6 +503,7 @@ async def analyze_query_indexes(
 
 
 @mcp.tool(
+    structured_output=False,
     description="Analyzes database health. Here are the available health checks:\n"
     "- index - checks for invalid, duplicate, and bloated indexes\n"
     "- connection - checks the number of connection and their utilization\n"
@@ -527,6 +537,7 @@ async def analyze_db_health(
 
 
 @mcp.tool(
+    structured_output=False,
     name="get_top_queries",
     description=f"Reports the slowest or most resource-intensive queries using data from the '{PG_STAT_STATEMENTS}' extension.",
     annotations=ToolAnnotations(
@@ -613,6 +624,15 @@ async def main():
         "HTTP 421. May be repeated.",
     )
 
+    parser.add_argument(
+        "--allowed-origin",
+        type=parse_allowed_origin,
+        action="append",
+        default=[],
+        metavar="ORIGIN",
+        help="Trust an additional exact HTTPS browser origin on HTTP transports. Repeat for multiple origins.",
+    )
+
     args = parser.parse_args()
 
     # Store the access mode in the global variable
@@ -623,6 +643,7 @@ async def main():
     if current_access_mode == AccessMode.UNRESTRICTED:
         mcp.add_tool(
             execute_sql,
+            structured_output=False,
             description="Execute any SQL query",
             annotations=ToolAnnotations(
                 title="Execute SQL",
@@ -632,6 +653,7 @@ async def main():
     else:
         mcp.add_tool(
             execute_sql,
+            structured_output=False,
             description="Execute a read-only SQL query",
             annotations=ToolAnnotations(
                 title="Execute SQL (Read-Only)",
@@ -676,24 +698,26 @@ async def main():
     if args.transport == "stdio":
         if args.allowed_hosts is not None:
             logger.warning("--allowed-hosts only applies to the sse and streamable-http transports; ignoring it")
+        if args.allowed_origin:
+            logger.warning("--allowed-origin only applies to the sse and streamable-http transports; ignoring it")
         await mcp.run_stdio_async()
     elif args.transport == "sse":
         mcp.settings.host = args.sse_host
         mcp.settings.port = args.sse_port
-        configure_host_check(args.allowed_hosts or [])
+        configure_host_check(args.allowed_hosts or [], args.allowed_origin)
         warn_if_exposed(args.transport)
         await mcp.run_sse_async()
     elif args.transport == "streamable-http":
         mcp.settings.host = args.streamable_http_host
         mcp.settings.port = args.streamable_http_port
-        configure_host_check(args.allowed_hosts or [])
+        configure_host_check(args.allowed_hosts or [], args.allowed_origin)
         warn_if_exposed(args.transport)
         await mcp.run_streamable_http_async()
 
 
-def configure_host_check(extra_hosts: list[str]) -> None:
-    """Install the Host header allowlist that the network transports read when they build their app."""
-    settings = host_check_settings(extra_hosts)
+def configure_host_check(extra_hosts: list[str], extra_origins: list[str]) -> None:
+    """Install the Host and Origin allowlists that the network transports read when they build their app."""
+    settings = host_check_settings(extra_hosts, extra_origins)
     mcp.settings.transport_security = settings
     logger.info(f"Accepting Host headers: {', '.join(settings.allowed_hosts)}")
 
