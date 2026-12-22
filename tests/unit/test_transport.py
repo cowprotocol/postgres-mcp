@@ -69,6 +69,7 @@ async def test_streamable_http_host_port_arguments():
             # Verify the host and port were set correctly
             assert mcp.settings.host == "0.0.0.0"
             assert mcp.settings.port == 9000
+            assert mcp.settings.stateless_http is True
     finally:
         sys.argv = original_argv
 

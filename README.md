@@ -1,3 +1,11 @@
+> **CoW Protocol fork** of [crystaldba/postgres-mcp](https://github.com/crystaldba/postgres-mcp).
+> This build uses stateless Streamable HTTP. Restricted `execute_sql` streams a single statement
+> and returns an error if the result exceeds 5,000 rows or 1 MiB of formatted UTF-8 text.
+> Use a narrower projection, aggregation or pagination for larger results.
+> The [container](https://github.com/cowprotocol/postgres-mcp/pkgs/container/postgres-mcp)
+> is published for Linux AMD64 and ARM64 as `ghcr.io/cowprotocol/postgres-mcp:sha-<full-commit>`.
+> The installation examples below refer to upstream releases.
+
 <div align="center">
 
 <img src="assets/postgres-mcp-pro.png" alt="Postgres MCP Pro Logo" width="600"/>
@@ -223,7 +231,7 @@ Replace `postgresql://...` with your [Postgres database connection URI](https://
 
 Postgres MCP Pro supports multiple *access modes* to give you control over the operations that the AI agent can perform on the database:
 - **Unrestricted Mode**: Allows full read/write access to modify data and schema. It is suitable for development environments.
-- **Restricted Mode**: Limits operations to read-only transactions and imposes constraints on resource utilization (presently only execution time). It is suitable for production environments.
+- **Restricted Mode**: Limits operations to read-only transactions and limits query duration and the size of SQL results. It is suitable for production environments.
 
 To use restricted mode, replace `--access-mode=unrestricted` with `--access-mode=restricted` in the configuration examples above.
 

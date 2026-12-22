@@ -1,0 +1,10 @@
+# Only ship the installed application and the inputs required by uv.
+*
+!LICENSE
+!README.md
+!pyproject.toml
+!uv.lock
+!docker-entrypoint.sh
+!src/
+src/**/__pycache__/
+src/**/*.pyc

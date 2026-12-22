@@ -2,6 +2,7 @@
 
 import logging
 import re
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 from typing import Dict
@@ -233,6 +234,14 @@ class DbConnPool:
         return self._last_error
 
 
+MAX_RESULT_ROWS = 5_000
+MAX_RESULT_BYTES = 1024 * 1024
+
+
+class ResultLimitExceededError(ValueError):
+    """The SQL result is too large for an MCP response."""
+
+
 class SqlDriver:
     """Adapter class that wraps a PostgreSQL connection with the interface expected by DTA."""
 
@@ -246,6 +255,8 @@ class SqlDriver:
         self,
         conn: Any = None,
         engine_url: str | None = None,
+        *,
+        limit_results: bool = False,
     ):
         """
         Initialize with a PostgreSQL connection or pool.
@@ -253,7 +264,9 @@ class SqlDriver:
         Args:
             conn: PostgreSQL connection object or pool
             engine_url: Connection URL string as an alternative to providing a connection
+            limit_results: Stream and bound read-only execute_sql results.
         """
+        self.limit_results = limit_results
         if conn:
             self.conn = conn
             # Check if this is a connection pool
@@ -308,6 +321,9 @@ class SqlDriver:
             else:
                 # Direct connection approach
                 return await self._execute_with_connection(self.conn, query, params, force_readonly=force_readonly)
+        except ResultLimitExceededError:
+            # The connection is healthy and the transaction has been rolled back.
+            raise
         except Exception as e:
             # Mark pool as invalid if there was a connection issue
             if self.conn and self.is_pool:
@@ -317,6 +333,20 @@ class SqlDriver:
                 self.conn = None
 
             raise e
+
+    async def _bounded_rows(self, cursor, query, params) -> list[RowResult]:
+        # Account for the UTF-8 text produced by str([r.cells for r in rows]).
+        rows: list[SqlDriver.RowResult] = []
+        used = 2  # brackets
+        async with aclosing(cursor.stream(query, params)) as stream:
+            async for row in stream:
+                if len(rows) >= MAX_RESULT_ROWS:
+                    raise ResultLimitExceededError(f"Result exceeds {MAX_RESULT_ROWS} rows. Aggregate or paginate the query.")
+                used += len(repr(row).encode("utf-8")) + (2 if rows else 0)
+                if used > MAX_RESULT_BYTES:
+                    raise ResultLimitExceededError("Result exceeds 1 MiB. Select fewer columns, aggregate or paginate the query.")
+                rows.append(self.RowResult(cells=row))
+        return rows
 
     async def _execute_with_connection(self, connection, query, params, force_readonly) -> Optional[List[RowResult]]:
         """Execute query with the given connection."""
@@ -336,6 +366,12 @@ class SqlDriver:
                 if force_readonly:
                     await cursor.execute("BEGIN TRANSACTION READ ONLY")
                     transaction_started = True
+                    if self.limit_results:
+                        try:
+                            return await self._bounded_rows(cursor, query, params)
+                        finally:
+                            await connection.rollback()
+                            transaction_started = False
 
                 if params:
                     await cursor.execute(query, params)
@@ -366,6 +402,8 @@ class SqlDriver:
 
                 return [SqlDriver.RowResult(cells=dict(row)) for row in rows]
 
+        except ResultLimitExceededError:
+            raise
         except Exception as e:
             # Try to roll back the transaction if it's still active
             if transaction_started:

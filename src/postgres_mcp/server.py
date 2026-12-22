@@ -38,8 +38,8 @@ from .sql import check_hypopg_installation_status
 from .sql import obfuscate_password
 from .top_queries import TopQueriesCalc
 
-# Initialize FastMCP with default settings
-mcp = FastMCP("postgres-mcp")
+# Each Streamable HTTP request owns its transport and releases the response on completion.
+mcp = FastMCP("postgres-mcp", stateless_http=True)
 
 # Constants
 PG_STAT_STATEMENTS = "pg_stat_statements"
@@ -63,9 +63,9 @@ current_access_mode = AccessMode.UNRESTRICTED
 shutdown_in_progress = False
 
 
-async def get_sql_driver() -> Union[SqlDriver, SafeSqlDriver]:
+async def get_sql_driver(*, limit_results: bool = False) -> Union[SqlDriver, SafeSqlDriver]:
     """Get the appropriate SQL driver based on the current access mode."""
-    base_driver = SqlDriver(conn=db_connection)
+    base_driver = SqlDriver(conn=db_connection, limit_results=limit_results)
 
     if current_access_mode == AccessMode.RESTRICTED:
         logger.debug("Using SafeSqlDriver with restrictions (RESTRICTED mode)")
@@ -421,11 +421,11 @@ async def execute_sql(
 ) -> ResponseType:
     """Executes a SQL query against the database."""
     try:
-        sql_driver = await get_sql_driver()
+        sql_driver = await get_sql_driver(limit_results=True)
         rows = await sql_driver.execute_query(sql)  # type: ignore
         if rows is None:
             return format_text_response("No results")
-        return format_text_response(list([r.cells for r in rows]))
+        return format_text_response([r.cells for r in rows])
     except Exception as e:
         logger.error(f"Error executing query: {e}")
         # Raise so the MCP result carries isError=True and clients can tell a
