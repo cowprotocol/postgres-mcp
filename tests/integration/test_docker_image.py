@@ -143,6 +143,7 @@ class Response:
     status: int
     content_type: str
     body: str
+    session_id: Optional[str]
 
 
 def http_request(
@@ -173,7 +174,7 @@ def http_request(
                 data += chunk
         else:
             data = resp.read()
-        return Response(resp.status, content_type, data.decode("utf-8", errors="replace"))
+        return Response(resp.status, content_type, data.decode("utf-8", errors="replace"), resp.getheader("Mcp-Session-Id"))
     finally:
         conn.close()
 
@@ -182,7 +183,7 @@ def copy_build_context(target: Path) -> None:
     """Copy the repository's tracked and untracked, non-ignored files to target, like a clean checkout.
 
     This keeps a local .venv (which CI creates in the checkout) and caches out of
-    the build context; the repository has no .dockerignore.
+    the build context even before Docker applies .dockerignore.
     """
     files = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -489,6 +490,12 @@ def test_streamable_http_reachable_with_host_option(start_server: StartServer) -
     resp = http_request(port, "/mcp", f"localhost:{port}", method="POST", body=INITIALIZE_REQUEST, headers=STREAMABLE_HTTP_HEADERS)
     assert resp.status == 200, resp
     assert '"result"' in resp.body and '"serverInfo"' in resp.body, resp
+
+    # A stateless server must accept the next request without a session ID.
+    assert resp.session_id is None, resp
+    tools_request = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    resp = http_request(port, "/mcp", f"localhost:{port}", method="POST", body=tools_request, headers=STREAMABLE_HTTP_HEADERS)
+    assert resp.status == 200 and "execute_sql" in resp.body, resp
 
     resp = http_request(port, "/mcp", "mcp.example.com", method="POST", body=INITIALIZE_REQUEST, headers=STREAMABLE_HTTP_HEADERS)
     assert (resp.status, resp.body) == (421, "Invalid Host header"), resp
